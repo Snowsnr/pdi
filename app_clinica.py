@@ -48,7 +48,7 @@ class AppClinica(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        self.title("Herramienta para Detección de Gametos Masculinos por medio del Análisis de Microfotografías")
+        self.title("GametCounter")
         self.geometry("1300x800")
 
         # TÍTULO PRINCIPAL DE LA APP
@@ -70,6 +70,9 @@ class AppClinica(ctk.CTk):
         # Variables MODO CLÍNICO
         self.ruta_imagen_actual = None
         self.img_original_cv = None
+        self.img_proc_cv = None
+        self.metricas_actuales = []
+        self.conteo_actual = 0
 
         # Variables MODO CIENTÍFICO (Línea de Tiempo PDI)
         self.ruta_cientifica_actual = None
@@ -163,6 +166,15 @@ class AppClinica(ctk.CTk):
             text_color="#4da6ff",
         )
         self.lbl_conteo_val.pack(pady=(0, 10))
+
+        self.btn_guardar_clinico = ctk.CTkButton(
+            self.frame_controles,
+            text="💾 Guardar Resultado",
+            fg_color="#0066cc",
+            hover_color="#004c99",
+            command=self.guardar_imagen_clinico,
+        )
+        self.btn_guardar_clinico.grid(row=8, column=0, padx=20, pady=(0, 20), sticky="ew")
 
         # VISUALIZACIÓN DERECHA
         self.frame_derecho = ctk.CTkFrame(self.tab_clinico, corner_radius=10)
@@ -324,6 +336,10 @@ class AppClinica(ctk.CTk):
                 messagebox.showerror("Error de Procesamiento", "El análisis falló y no se generó una imagen de resultado válida.")
                 return
 
+            self.img_proc_cv = img_resultado
+            self.metricas_actuales = metricas
+            self.conteo_actual = conteo
+            
             self.lbl_conteo_val.configure(text=str(conteo))
             self._mostrar_imagen(img_resultado, self.lbl_img_proc)
 
@@ -410,7 +426,16 @@ class AppClinica(ctk.CTk):
             hover_color="#3a1d5a",
             command=self.mostrar_histograma,
         )
-        self.btn_histograma.grid(row=6, column=0, pady=(0, 20), padx=20, sticky="ew")
+        self.btn_histograma.grid(row=6, column=0, pady=(0, 10), padx=20, sticky="ew")
+
+        self.btn_guardar_cientifico = ctk.CTkButton(
+            self.frame_filtros,
+            text="💾 Guardar Paso Actual",
+            fg_color="#0066cc",
+            hover_color="#004c99",
+            command=self.guardar_imagen_cientifico,
+        )
+        self.btn_guardar_cientifico.grid(row=7, column=0, pady=(0, 20), padx=20, sticky="ew")
 
         self.actualizar_controles_cientificos("Escala de Grises (Quitar color)")
 
@@ -778,6 +803,92 @@ TÉCNICAS DISPONIBLES
         canvas = FigureCanvasTkAgg(fig, master=ventana_hist)
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=10)
+
+    def guardar_imagen_clinico(self):
+        if self.img_proc_cv is None or not self.metricas_actuales:
+            messagebox.showwarning("Advertencia", "No hay ninguna imagen de resultado para guardar. Ejecute el análisis primero.")
+            return
+        
+        ruta = filedialog.asksaveasfilename(
+            defaultextension=".pdf",
+            filetypes=[("PDF", "*.pdf")],
+            title="Guardar reporte clínico en PDF"
+        )
+        if ruta:
+            try:
+                import matplotlib.pyplot as plt
+                
+                col_labels = ["Gameto #", "Tamaño (px)", "Simetría", "Forma"]
+                table_data = []
+                for m in self.metricas_actuales:
+                    table_data.append([
+                        str(m.get("id", "-")),
+                        str(m.get("area", "-")),
+                        str(m.get("aspect_ratio", "-")),
+                        str(m.get("forma", "-"))
+                    ])
+                
+                if not table_data:
+                    table_data.append(["-", "-", "-", "-"])
+                
+                # Ajustar el tamaño de la figura dinámicamente según la cantidad de filas
+                altura_base = 8
+                altura_por_fila = 0.25
+                altura_total = altura_base + (len(table_data) * altura_por_fila)
+                
+                # Crear la figura con altura dinámica
+                fig = plt.figure(figsize=(8, altura_total))
+                fig.suptitle("Reporte Clínico de Análisis de Gametos", fontsize=16, fontweight="bold")
+                
+                # Para grid dinámico: damos más peso a la tabla si hay muchas filas
+                # Imagen toma una altura fija aproximada (e.g. equivalente a 6 unidades)
+                total_grid = int(altura_total)
+                img_span = min(total_grid - 2, 6)
+                if img_span < 2: img_span = 2
+                
+                ax_img = plt.subplot2grid((total_grid, 1), (0, 0), rowspan=img_span)
+                ax_img.axis('off')
+                
+                # Convertir BGR a RGB para matplotlib
+                if len(self.img_proc_cv.shape) == 3:
+                    img_rgb = cv2.cvtColor(self.img_proc_cv, cv2.COLOR_BGR2RGB)
+                else:
+                    img_rgb = cv2.cvtColor(self.img_proc_cv, cv2.COLOR_GRAY2RGB)
+                    
+                ax_img.imshow(img_rgb)
+                ax_img.set_title(f"Conteo Total Detectado: {self.conteo_actual} gametos", fontsize=14, color="blue", pad=10)
+                
+                # Parte inferior: Tabla
+                ax_table = plt.subplot2grid((total_grid, 1), (img_span, 0), rowspan=(total_grid - img_span))
+                ax_table.axis('off')
+                
+                table = ax_table.table(cellText=table_data, colLabels=col_labels, loc="center", cellLoc="center")
+                table.auto_set_font_size(False)
+                table.set_fontsize(10)
+                table.scale(1, 1.5)
+                
+                plt.tight_layout(rect=[0, 0, 1, 0.96])
+                plt.savefig(ruta, format="pdf")
+                plt.close(fig)
+                
+                messagebox.showinfo("Éxito", f"Reporte PDF guardado exitosamente en:\n{ruta}")
+            except Exception as e:
+                messagebox.showerror("Error de Exportación", f"No se pudo generar el PDF:\n{e}")
+
+    def guardar_imagen_cientifico(self):
+        if self.paso_actual_index < 0:
+            messagebox.showwarning("Advertencia", "No hay ninguna imagen cargada en el historial.")
+            return
+
+        img_actual = self.historial_pdi[self.paso_actual_index]["imagen"]
+        ruta = filedialog.asksaveasfilename(
+            defaultextension=".jpg",
+            filetypes=[("JPEG", "*.jpg"), ("PNG", "*.png")],
+            title="Guardar imagen del paso actual"
+        )
+        if ruta:
+            cv2.imwrite(ruta, img_actual)
+            messagebox.showinfo("Éxito", f"Imagen guardada en:\n{ruta}")
 
 if __name__ == "__main__":
     app = AppClinica()
